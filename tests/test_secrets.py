@@ -100,6 +100,57 @@ class SecretsTest(unittest.TestCase):
         self.assertFalse(sb.safe_member("/etc/passwd"))
         self.assertTrue(sb.safe_member(".ssh/id_ed25519"))
 
+    # REQ MB-9
+    def test_passphrase_of_exactly_twelve_characters_is_accepted_and_eleven_is_not(self):
+        sb.create(self.home, self.paths, [self.dest], "x" * 12)
+        with self.assertRaises(sb.SecretsError):
+            sb.create(self.home, self.paths, [self.dest], "x" * 11)
+
+    # REQ MB-10
+    def test_restore_names_what_it_put_back_and_tightens_a_loose_ssh_folder(self):
+        archive = sb.create(self.home, self.paths, [self.dest], PW)[0]
+        new_home = self.root / "newhome"
+        (new_home / ".ssh").mkdir(parents=True)
+        (new_home / ".ssh").chmod(0o755)
+        names = sb.restore(archive, PW, new_home)
+        self.assertEqual(sorted(names), sorted(sb.list_members(archive, PW)))
+        self.assertIn(".ssh/id_ed25519", names)
+        self.assertEqual((new_home / ".ssh").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((new_home / ".config/gh").stat().st_mode & 0o777, 0o700)
+
+    # REQ MB-10
+    def test_an_archive_with_a_link_or_an_escaping_name_is_refused_before_anything_is_written(self):
+        import io, tarfile
+        for kind in ("link", "escape"):
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                ok = tarfile.TarInfo("fine.txt")
+                ok.size = 2
+                tar.addfile(ok, io.BytesIO(b"hi"))
+                if kind == "link":
+                    bad = tarfile.TarInfo("a-link")
+                    bad.type, bad.linkname = tarfile.SYMTYPE, "/etc/passwd"
+                    tar.addfile(bad)
+                else:
+                    bad = tarfile.TarInfo("../escaped.txt")
+                    bad.size = 1
+                    tar.addfile(bad, io.BytesIO(b"x"))
+            archive = self.root / f"{kind}.tar.gpg"
+            archive.write_bytes(sb._gpg(["--symmetric", "--output", "-"], buf.getvalue(), PW))
+            new_home = self.root / f"home-{kind}"
+            new_home.mkdir()
+            with self.assertRaises(sb.SecretsError) as cm:
+                sb.restore(archive, PW, new_home)
+            self.assertIn("unsafe entry", str(cm.exception))
+            self.assertEqual(list(new_home.iterdir()), [], "nothing may be written before every entry is checked")
+            self.assertFalse((self.root / "escaped.txt").exists())
+
+    # REQ MB-9
+    def test_checksum_helper_is_a_real_sha256(self):
+        f = self.root / "f"
+        f.write_bytes(b"abc")
+        self.assertEqual(sb._sha(f), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 """Record the machine into state/. Only allow-listed files are copied, and never one the scanner flags."""
 import fnmatch
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -25,6 +26,38 @@ def _skipped_name(name, config):
     return any(fnmatch.fnmatch(name, g) for g in config.skip_globs)
 
 
+# KDE apps keep lists of recently opened files and folders in their settings; state/ is public, so those lists are
+# never captured (MB-17). Only settings files (~/.config/<name>rc) are filtered; everything else is copied as it is.
+_RECENT_SECTION = re.compile(r"\[Recent[^\]]*\]")
+_ANY_SECTION = re.compile(r"\[")
+_RECENT_KEY = re.compile(r"(Recent (Files|URLs)|lastImageSave(As)?Location)(\[\$e\])?=")
+
+
+def _is_settings_file(rel):
+    p = Path(rel)
+    return p.parent == Path(".config") and p.name.endswith("rc")
+
+
+def strip_recent(text):
+    """The text of a settings file without its recent-file lists; every other line is kept byte for byte."""
+    out, in_recent = [], False
+    for line in text.splitlines(keepends=True):
+        if _ANY_SECTION.match(line):
+            in_recent = bool(_RECENT_SECTION.match(line))
+        if not in_recent and not _RECENT_KEY.match(line):
+            out.append(line)
+    return "".join(out)
+
+
+def _without_recent(rel, data):
+    if not _is_settings_file(rel):
+        return data
+    try:
+        return strip_recent(data.decode("utf-8")).encode("utf-8")
+    except UnicodeDecodeError:
+        return data
+
+
 def _copy_one(src, dst, rel, config, report):
     if src.is_symlink():
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -45,7 +78,7 @@ def _copy_one(src, dst, rel, config, report):
         report.refused.append(f"{rel}: {', '.join(hits)} (goes in secrets-backup instead)")
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(data)
+    dst.write_bytes(_without_recent(rel, data))
     shutil.copymode(src, dst)
     report.copied.append(rel)
 

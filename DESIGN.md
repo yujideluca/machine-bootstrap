@@ -2,7 +2,7 @@
 
 What the system is, how it is built and why. Living document: updated in the same commit as the change.
 
-Last updated: 2026-11-18
+Last updated: 2026-12-14
 
 ## 1. What it is
 
@@ -69,6 +69,8 @@ Newest first. **Type** is the ISO/IEC/IEEE 14764 maintenance category: *correcti
 
 | Date | Type | Decision | Why |
 |---|---|---|---|
+| 2026-12-14 | Preventive | **Monthly architecture review** (first one; due 2026-11-22, run late). `pipeline-check` v0.8.0, local mode, report of 2026-12-14: 0 falha, 0 aviso, 0 pulado (gate, arquitetura, shellcheck, arquivo-maior, gate-segundos, ci-verde, protecao-de-branch all ok). First bug-finding test review: `docs/TESTES-AUTOMATIZADOS.md` written from the template copy (62 to 101 tests, mutation run, coverage). Six debt issues: #2 (P1, a backup with a symlink cannot be restored), #3 (P2, `cli.py` untested), #4 (P2, `state/` 26 days old), #7 (P2, recent-file lists remain in the history of the public repository), #5 (P3, Codex retired but still captured and restored), #6 (P3, CI actions not pinned). Not run: `tools/vm-test.sh` (last proof 2026-10-25). Next review due 2027-01-14 | Monthly review as in `docs/MAINTENANCE.md`; the preventive share of the last 30 days was 0 % and rework 100 % (DORA block), so the top issue (#2) should be scheduled |
+| 2026-12-14 | Corrective | **`capture` leaves recent-file lists out** (MB-17): a `[Recent Files]` section, the keys `Recent Files` and `Recent URLs` and Spectacle's last-saved-to folders are dropped from `~/.config/*rc` files before they are copied, so `status` does not report them either. The four committed files that carried such lists (`okularrc`, `gwenviewrc`, `spectaclerc`, `arkrc`) were cleaned with the same function, not by a new capture. The git history still holds the lists (commits 4af8b1b and e939c01; issue #7). Tests added: 39 (mutation survivors in `capture`, `plan`, `facts`, `databackup`, `secrets_backup`, `scan`, `notify`) | Review found names of personal files in `state/` of a public repository; the row of 2026-11-18 had stopped adding new names until capture could leave such lists out. Each new test passes on the fixed code; the MB-17 tests failed before the fix |
 | 2026-11-18 | Corrective | Add `.trash` to `[capture] skip_globs`: `~/.claude/skills/.trash/` is not captured. `state/` refreshed the same day, except `gwenviewrc`, `okularrc` and `spectaclerc`, which stay at the capture of 2026-11-06. | The app's skill sync moves a skill removed in the app into that folder; it is not part of the setup. The three settings files carry lists of recently opened files, and this repository is public: no new names are added until capture leaves such lists out. |
 | 2026-11-06 | Adaptive | Add `synced` to `[capture] skip_globs`: `~/.claude/skills/synced/<uuid>/` is no longer captured, and the copy in `state/` is dropped. | Anthropic's cloud skill sync rewrites that folder on its own (32 of the 78 drifted entries that made the weekly `mb-status.service` fail); it is restored by signing in, not from here. The glob matches by name, so any file or folder called `synced` inside a captured folder is skipped too; none exists today. |
 | 2026-10-26 | Adaptive | Publish the personal rclone OAuth privacy notice in `docs/PRIVACY.md`; use this public repository as the application homepage. | Google requires homepage and privacy URLs before enabling production status, which avoids the seven-day authorization lifetime of testing mode. Giovanni authorized the Google policy and full Drive scope; credentials stay private. |

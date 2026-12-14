@@ -41,6 +41,12 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertNotIn("bbbb", hits[0])
 
+    # REQ MB-3
+    def test_report_gives_the_line_of_each_hit(self):
+        text = "first\nsecond\nexport GH=ghp_" + "c" * 36 + "\nfourth\nAKIA" + "B" * 16 + "\n"
+        self.assertEqual(find_secrets(text), ["GitHub token (line 3)", "AWS access key (line 5)"])
+        self.assertEqual(find_secrets("AKIA" + "B" * 16), ["AWS access key (line 1)"])
+
 
 if __name__ == "__main__":
     unittest.main()
