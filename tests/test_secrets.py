@@ -3,6 +3,7 @@ import io
 import os
 import shutil
 import socket
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -124,7 +125,6 @@ class SecretsTest(unittest.TestCase):
 
     # REQ MB-10
     def test_an_archive_with_a_link_or_an_escaping_name_is_refused_before_anything_is_written(self):
-        import io, tarfile
         for kind in ("link", "escape"):
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w") as tar:
@@ -168,6 +168,8 @@ class SecretsTest(unittest.TestCase):
         self.assertEqual(sorted(out.left_out), [
             (".ssh/dangling", "symbolic link"), (".ssh/inner", "symbolic link"),
             (".ssh/outer", "symbolic link"), ("linked-folder", "symbolic link")])
+        self.assertEqual(out.incomplete, out.left_out)
+        self.assertRegex(out[0].name, r"^mb-secrets-\d{8}-\d{6}-INCOMPLETE\.tar\.gpg$")
         self.assertEqual((new_home / ".ssh/id_ed25519").read_text(), "PRIVATE-KEY-BODY-123\n")
         self.assertFalse(os.path.lexists(new_home / ".ssh/outer"))
         self.assertFalse(os.path.lexists(new_home / "linked-folder"))
@@ -184,6 +186,8 @@ class SecretsTest(unittest.TestCase):
                 os.chdir(old)
             out, _ = self._round_trip()
         self.assertEqual(sorted(out.left_out), [(".ssh/pipe", "named pipe"), (".ssh/sock", "socket")])
+        self.assertEqual(out.incomplete, [], "a socket or pipe holds no saved data")
+        self.assertNotIn("INCOMPLETE", out[0].name)
 
     # REQ MB-9
     def test_hard_linked_files_are_saved_as_two_full_files(self):
@@ -231,12 +235,32 @@ class SecretsTest(unittest.TestCase):
         code, text = run()
         self.assertEqual(code, 0, text)
         self.assertIn("written and verified", text)
+        os.mkfifo(self.home / ".ssh/pipe")
+        code, text = run()
+        self.assertEqual(code, 0, text)
+        self.assertIn("written and verified", text)
+        self.assertNotIn("INCOMPLETE", text)
+        self.assertIn("holds no saved data, not in the archive (named pipe): .ssh/pipe", text)
         (self.home / ".ssh/link").symlink_to("id_ed25519")
         code, text = run()
         self.assertEqual(code, 1, text)
         self.assertNotIn("written and verified", text)
         self.assertIn("written, INCOMPLETE", text)
         self.assertIn("NOT SAVED (symbolic link): .ssh/link", text)
+        self.assertIn("-INCOMPLETE.tar.gpg", text)
+        self.assertNotIn("NOT SAVED (named pipe)", text)
+
+    # REQ MB-9
+    def test_verification_refuses_an_entry_that_restore_would_refuse(self):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tar:
+            link = tarfile.TarInfo(".ssh/link")
+            link.type, link.linkname = tarfile.SYMTYPE, "id_ed25519"
+            tar.addfile(link)
+        with mock.patch.object(sb, "_tar_bytes", return_value=(buf.getvalue(), [], [])):
+            with self.assertRaises(sb.SecretsError) as cm:
+                sb.create(self.home, self.paths, [self.dest], PW)
+        self.assertIn("restore would refuse", str(cm.exception))
 
     # REQ MB-9
     def test_checksum_helper_is_a_real_sha256(self):

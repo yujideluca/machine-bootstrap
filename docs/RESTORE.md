@@ -25,7 +25,7 @@ Do this **before** the restore: the private repositories (`codex-pbar`, `project
 wiki needs its sign-in files. It needs only Python and `gpg`, which every Ubuntu has.
 
 ```bash
-ls /run/media/$USER/*/machine-bootstrap/secrets/        # newest mb-secrets-*.tar.gpg
+ls /run/media/$USER/*/machine-bootstrap/secrets/        # newest mb-secrets-*.tar.gpg without INCOMPLETE
 python3 -m mb secrets-restore /run/media/$USER/<drive>/machine-bootstrap/secrets/<newest file>
 ```
 

@@ -14,11 +14,19 @@ class SecretsError(Exception):
     pass
 
 
+_NO_DATA = ("named pipe", "socket")  # left out like the others, but there is nothing in them to lose
+
+
 class Written(list):
     """The archive paths written; .missing lists configured paths that did not exist, .left_out the
-    (path, kind) entries inside them that are not in the archive because restore would refuse them."""
+    (path, kind) entries that are not in the archive because restore would refuse them, .incomplete
+    those among them that make the backup incomplete."""
     missing = ()
     left_out = ()
+
+    @property
+    def incomplete(self):
+        return [(path, kind) for path, kind in self.left_out if kind not in _NO_DATA]
 
 
 def safe_member(name):
@@ -51,7 +59,8 @@ _UNSAVED_KINDS = {stat.S_IFLNK: "symbolic link", stat.S_IFIFO: "named pipe", sta
 
 
 def _add(tar, path, name, left_out):
-    """Add a folder or a file. Everything else is recorded in left_out; a link is never followed."""
+    """Add a folder or a file. Everything else is recorded in left_out. A link at or below a listed path is not
+    followed; a link in a parent folder of a listed path is, by the operating system."""
     mode = os.lstat(path).st_mode
     if stat.S_ISDIR(mode):
         tar.add(path, arcname=name, recursive=False)
@@ -120,8 +129,9 @@ def create(home, paths, dests, passphrase, now=lambda: time.strftime("%Y%m%d-%H%
     tar_names = [m.name for m in tarfile.open(fileobj=io.BytesIO(data)).getmembers()]
     sealed = _gpg(["--symmetric", "--cipher-algo", "AES256", "--s2k-mode", "3", "--s2k-count", "65011712",
                    "--s2k-digest-algo", "SHA512", "--compress-algo", "none", "--output", "-"], data, passphrase)
-    name = f"mb-secrets-{now()}.tar.gpg"
     out = Written()
+    out.missing, out.left_out = missing, left_out
+    name = f"mb-secrets-{now()}{'-INCOMPLETE' if out.incomplete else ''}.tar.gpg"
     for d in dests:
         partial = d / (name + ".partial")
         partial.write_bytes(sealed)
@@ -131,7 +141,6 @@ def create(home, paths, dests, passphrase, now=lambda: time.strftime("%Y%m%d-%H%
     for other in out[1:]:
         if _sha(other) != _sha(out[0]):
             raise SecretsError(f"copy differs from the first archive: {other}")
-    out.missing, out.left_out = missing, left_out
     return out
 
 

@@ -100,11 +100,14 @@ def cmd_secrets_backup(a, config):
         staging.mkdir(parents=True, exist_ok=True)
         dests.append(staging)
     out = secrets_backup.create(Path.home(), config.secrets_paths, dests, _passphrase(True))
-    said = "written, INCOMPLETE (see NOT SAVED below)" if out.left_out else "written and verified"
+    said = "written, INCOMPLETE (see NOT SAVED below)" if out.incomplete else "written and verified"
     for p in out:
         print(f"{said}: {p}")
     for rel, kind in out.left_out:
-        print(f"  NOT SAVED ({kind}): {rel}", file=sys.stderr)
+        if (rel, kind) in out.incomplete:
+            print(f"  NOT SAVED ({kind}): {rel}", file=sys.stderr)
+        else:
+            print(f"  holds no saved data, not in the archive ({kind}): {rel}")
     for rel in out.missing:
         print(f"  not found, nothing saved for: {rel}")
     for remote in remotes:
@@ -116,7 +119,7 @@ def cmd_secrets_backup(a, config):
     if staging:
         for p in out:
             p.unlink()
-    if out.left_out:
+    if out.incomplete:
         print("error: this backup is not complete. What was saved can be restored; the NOT SAVED entries are not in "
               "it. Replace them with real files or folders (or remove them if not needed) and run again.",
               file=sys.stderr)

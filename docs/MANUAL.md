@@ -70,7 +70,7 @@ If you are an AI helping with this task, these rules override your defaults.
 | **state/** | A generated folder in the project: the "photo" of the old computer (package lists, settings copies, repository addresses). Contains no secrets. |
 | **Dry run** | Running a command in a mode that only prints what it would do and changes nothing. `restore` is a dry run unless `--apply` is given. |
 | **Passphrase** | A long password (12+ characters) chosen by Giovanni when running `secrets-backup`. It is the only key to the encrypted archive. It is stored nowhere on a computer. |
-| **Archive** | One file named `mb-secrets-YYYYMMDD-HHMMSS.tar.gpg`: a tar (a bundle of files) encrypted with GnuPG (the standard encryption program) using AES-256. Holds the keys and logins. |
+| **Archive** | One file named `mb-secrets-YYYYMMDD-HHMMSS.tar.gpg`: a tar (a bundle of files) encrypted with GnuPG (the standard encryption program) using AES-256. Holds the keys and logins. A name ending in `-INCOMPLETE.tar.gpg` marks an archive that lacks some entries (4.2). |
 | **SSD** | The external drive, filesystem btrfs, identified by its UUID (a unique id) `0a34cf43-b7a8-4198-bb85-690e4c0149c4`. On Linux it appears under `/run/media/<user>/`. |
 | **apt / snap / flatpak** | Three ways Ubuntu installs programs. `apt` is the main one. |
 | **Recipe** | A block in `mb.toml` that installs a program that is not an apt package (for example Node, Claude Code, the Android SDK). It has a `check` command (exit code 0 = already installed) and an `install` command. |
@@ -148,9 +148,14 @@ python3 -m mb secrets-backup
 - It asks `Passphrase:` and `Again:` (typed, hidden). Minimum 12 characters. Choose one you can write on paper.
 - It writes `<SSD>/machine-bootstrap/secrets/mb-secrets-<date>.tar.gpg`, decrypts it again and compares every file
   with the original (`written and verified: ...`), then uploads to Drive and compares (`uploaded and compared: ...`).
-- `written, INCOMPLETE` plus `NOT SAVED (symbolic link): X` (or named pipe, socket, device) means X is **not** in the
-  archive and the command failed (exit 1). The rest can be restored. Put the real file or folder where the link is, or remove
-  it if it is not needed, and run again.
+- `written, INCOMPLETE` plus `NOT SAVED (symbolic link): X` (or device, special file) means X is **not** in the
+  archive and the command failed (exit 1). The archive is named `mb-secrets-<date>-INCOMPLETE.tar.gpg` and is still
+  copied and uploaded; the rest in it can be restored. Put the real file or folder where the link is, or remove it if it
+  is not needed, and run again.
+- `holds no saved data, not in the archive (socket): X` (or named pipe) is only a notice: a running program made X and
+  there is nothing in it to save. It does not make the backup incomplete. Nothing to do.
+- Links at or below a listed path are not followed. A link in a parent folder of a listed path is followed: with
+  `~/.config` a link, `.config/gh/hosts.yml` is saved from where it points and restored as a normal file.
 - `not found, nothing saved for: X` means that path does not exist on this laptop (harmless if it never existed).
 - `UPLOAD FAILED: gdrive:machine-bootstrap` means the SSD copy exists but Drive does not. See section 9 (rclone client id).
 - **Write the passphrase on paper and keep it away from the laptop and the SSD.** Without it the archive is unrecoverable.
@@ -244,9 +249,12 @@ Check you have the tool: `python3 -m mb --help` prints the list of commands.
 
 ### 5.2 Restore the keys and logins FIRST
 ```bash
-ls -l "$SSD/machine-bootstrap/secrets/"          # pick the newest mb-secrets-*.tar.gpg (the date is in the name)
+ls -l "$SSD/machine-bootstrap/secrets/"          # pick the newest mb-secrets-*.tar.gpg without INCOMPLETE (date in the name)
 python3 -m mb secrets-restore "$SSD/machine-bootstrap/secrets/<newest file>"
 ```
+- Prefer the newest complete archive. A `-INCOMPLETE` one lacks some entries: use it only if there is no complete one,
+  or afterwards for a file that only it has (list it with `gpg --decrypt FILE | tar -tv` and extract that file into an
+  empty folder by hand).
 - Type the passphrase at `Passphrase:` (hidden). Expected last line: `restored N entries with owner-only permissions`.
 - It **refuses** to overwrite existing files and lists them (`would overwrite existing files (use --force ...)`). On a fresh account that
   should not happen. If it does, look at the listed files; `--force` moves the existing ones to `name.mb-bak-DATE` first, then writes.
@@ -398,7 +406,7 @@ For an AI that has to fix a failure. Source files are in `mb/`.
 |---|---|---|
 | `The backup drive (UUID ...) is not mounted` | SSD unplugged or not mounted | Plug it in; open it in Dolphin once; `findmnt -S UUID=0a34cf43-b7a8-4198-bb85-690e4c0149c4` must print a line. If the SSD was replaced by a new drive, set `ssd_uuid` in `mb.toml` to its UUID (`lsblk -f`). |
 | `gpg: decryption failed: Bad session key` / `No data` | Wrong passphrase, or the file is damaged | Retype carefully (keyboard layout! the installer may use a different layout than the old laptop; test by typing the passphrase in a visible text box first). Try the other copy (Drive/SSD). |
-| `written, INCOMPLETE` / `NOT SAVED (...)` on `secrets-backup` | A secrets path holds a link, pipe, socket or device, which restore would refuse | Replace it with a real file or folder (or remove it if it is not needed) and run the backup again. |
+| `written, INCOMPLETE` / `NOT SAVED (...)` on `secrets-backup` | A secrets path holds a link, device or other special entry, which restore would refuse | Replace it with a real file or folder (or remove it if it is not needed) and run the backup again. |
 | `unsafe entry in archive` on `secrets-restore` | The archive holds a link (written by the version before 2026-12-23) or was tampered with | Make a new backup if the old laptop still works. Otherwise list the names with `gpg --decrypt FILE \| tar -tv` and extract the needed files into an empty folder by hand. |
 | `would overwrite existing files` on `secrets-restore` | The account already has `.ssh`, `.gitconfig`... | Read the list. If it is only files you can lose, rerun with `--force`; the old ones become `.mb-bak-DATE`. |
 | `Permission denied (publickey)` when cloning | Keys not restored yet, or the key is not on GitHub | Do 5.2 first. `ssh -T git@github.com`. If the key is correct but rejected, add the public key (`~/.ssh/id_*.pub`) to GitHub → Settings → SSH keys. |
