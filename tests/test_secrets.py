@@ -251,6 +251,11 @@ class SecretsTest(unittest.TestCase):
         self.assertNotIn("NOT SAVED (named pipe)", text)
 
     # REQ MB-9
+    def test_only_entries_without_data_leave_a_backup_complete(self):
+        made = sb.Written()
+        made.left_out = [("a", "socket"), ("b", "named pipe"), ("c", "device"), ("d", "special file")]
+        self.assertEqual([("c", "device"), ("d", "special file")], made.incomplete)
+
     def test_verification_refuses_an_entry_that_restore_would_refuse(self):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tar:
