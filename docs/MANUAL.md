@@ -148,6 +148,9 @@ python3 -m mb secrets-backup
 - It asks `Passphrase:` and `Again:` (typed, hidden). Minimum 12 characters. Choose one you can write on paper.
 - It writes `<SSD>/machine-bootstrap/secrets/mb-secrets-<date>.tar.gpg`, decrypts it again and compares every file
   with the original (`written and verified: ...`), then uploads to Drive and compares (`uploaded and compared: ...`).
+- `written, INCOMPLETE` plus `NOT SAVED (symbolic link): X` (or named pipe, socket, device) means X is **not** in the
+  archive and the command failed (exit 1). The rest can be restored. Put the real file or folder where the link is, or remove
+  it if it is not needed, and run again.
 - `not found, nothing saved for: X` means that path does not exist on this laptop (harmless if it never existed).
 - `UPLOAD FAILED: gdrive:machine-bootstrap` means the SSD copy exists but Drive does not. See section 9 (rclone client id).
 - **Write the passphrase on paper and keep it away from the laptop and the SSD.** Without it the archive is unrecoverable.
@@ -395,6 +398,8 @@ For an AI that has to fix a failure. Source files are in `mb/`.
 |---|---|---|
 | `The backup drive (UUID ...) is not mounted` | SSD unplugged or not mounted | Plug it in; open it in Dolphin once; `findmnt -S UUID=0a34cf43-b7a8-4198-bb85-690e4c0149c4` must print a line. If the SSD was replaced by a new drive, set `ssd_uuid` in `mb.toml` to its UUID (`lsblk -f`). |
 | `gpg: decryption failed: Bad session key` / `No data` | Wrong passphrase, or the file is damaged | Retype carefully (keyboard layout! the installer may use a different layout than the old laptop; test by typing the passphrase in a visible text box first). Try the other copy (Drive/SSD). |
+| `written, INCOMPLETE` / `NOT SAVED (...)` on `secrets-backup` | A secrets path holds a link, pipe, socket or device, which restore would refuse | Replace it with a real file or folder (or remove it if it is not needed) and run the backup again. |
+| `unsafe entry in archive` on `secrets-restore` | The archive holds a link (written by the version before 2026-12-23) or was tampered with | Make a new backup if the old laptop still works. Otherwise list the names with `gpg --decrypt FILE \| tar -tv` and extract the needed files into an empty folder by hand. |
 | `would overwrite existing files` on `secrets-restore` | The account already has `.ssh`, `.gitconfig`... | Read the list. If it is only files you can lose, rerun with `--force`; the old ones become `.mb-bak-DATE`. |
 | `Permission denied (publickey)` when cloning | Keys not restored yet, or the key is not on GitHub | Do 5.2 first. `ssh -T git@github.com`. If the key is correct but rejected, add the public key (`~/.ssh/id_*.pub`) to GitHub → Settings → SSH keys. |
 | Clone of `codex-pbar` or `project-template` fails | They are private repositories | Same as above; after the key works, run `./bootstrap.sh --apply` again. |

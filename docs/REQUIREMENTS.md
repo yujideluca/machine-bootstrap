@@ -14,7 +14,7 @@ Source: G = stated by Giovanni, D = derived by Claude Code and accepted.
 | MB-6 | `restore` asks for root only for steps that need it, and runs everything else as the normal user | G |
 | MB-7 | `restore` never overwrites a differing file without first saving a timestamped `.mb-bak` copy next to it | D |
 | MB-8 | `restore` clones every repository listed in `state/repos.txt` that is missing, and leaves existing folders untouched | G |
-| MB-9 | `secrets-backup` writes only an encrypted archive (passphrase typed by Giovanni, never stored), checks it by decrypting it again, and refuses to run if the target is not an existing folder | G |
+| MB-9 | `secrets-backup` writes only an encrypted archive (passphrase typed by Giovanni, never stored), checks it by decrypting it again, refuses to run if the target is not an existing folder, and says verified only for an archive that `secrets-restore` accepts: whatever cannot be restored (links, pipes, sockets) is left out, named, and the command exits 1 | G |
 | MB-10 | `secrets-restore` puts the files back with owner-only permissions (`~/.ssh` and `~/.gnupg` 700, keys 600) and refuses to overwrite an existing file unless asked | D |
 | MB-11 | `data-backup` refuses to run when the target is not a mounted drive or has less free space than the data needs, and never deletes anything on the target | G |
 | MB-12 | `status` lists what differs between the machine and `state/` (new or removed packages, changed allow-listed files), so the record cannot go stale unnoticed | D |

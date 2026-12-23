@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 import shutil
+import stat
 import subprocess
 import tarfile
 import time
@@ -14,13 +15,20 @@ class SecretsError(Exception):
 
 
 class Written(list):
-    """The archive paths written; .missing lists configured paths that did not exist."""
+    """The archive paths written; .missing lists configured paths that did not exist, .left_out the
+    (path, kind) entries inside them that are not in the archive because restore would refuse them."""
     missing = ()
+    left_out = ()
 
 
 def safe_member(name):
     p = PurePosixPath(name)
-    return bool(name) and not p.is_absolute() and ".." not in p.parts
+    return bool(p.parts) and not p.is_absolute() and ".." not in p.parts
+
+
+def _restorable(member):
+    """What restore accepts; create checks its own archive with the same rule."""
+    return safe_member(member.name) and (member.isfile() or member.isdir())
 
 
 def _gpg(args, data, passphrase):
@@ -38,15 +46,38 @@ def _gpg(args, data, passphrase):
     return proc.stdout
 
 
+_UNSAVED_KINDS = {stat.S_IFLNK: "symbolic link", stat.S_IFIFO: "named pipe", stat.S_IFSOCK: "socket",
+                  stat.S_IFCHR: "device", stat.S_IFBLK: "device"}
+
+
+def _add(tar, path, name, left_out):
+    """Add a folder or a file. Everything else is recorded in left_out; a link is never followed."""
+    mode = os.lstat(path).st_mode
+    if stat.S_ISDIR(mode):
+        tar.add(path, arcname=name, recursive=False)
+        for child in sorted(os.listdir(path)):
+            _add(tar, path / child, f"{name}/{child}", left_out)
+    elif stat.S_ISREG(mode):
+        with open(path, "rb") as f:
+            info = tar.gettarinfo(arcname=name, fileobj=f)
+            # a second name of a hard-linked file comes as a link entry: save it as a full file
+            info.type, info.linkname, info.size = tarfile.REGTYPE, "", os.fstat(f.fileno()).st_size
+            tar.addfile(info, f)
+    else:
+        left_out.append((name, _UNSAVED_KINDS.get(stat.S_IFMT(mode), "special file")))
+
+
 def _tar_bytes(home, paths):
-    buf, missing = io.BytesIO(), []
+    buf, missing, left_out = io.BytesIO(), [], []
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for rel in paths:
+            if not safe_member(rel):
+                raise SecretsError(f"[secrets] path must be inside the home folder and relative to it: {rel!r}")
             if os.path.lexists(home / rel):
-                tar.add(home / rel, arcname=rel)
+                _add(tar, home / rel, rel, left_out)
             else:
                 missing.append(rel)
-    return buf.getvalue(), missing
+    return buf.getvalue(), missing, left_out
 
 
 def _decrypt(archive, passphrase):
@@ -69,6 +100,8 @@ def _verify(archive, passphrase, home, tar_names):
         if sorted(m.name for m in members) != sorted(tar_names):
             raise SecretsError("verification failed: the archive does not list the files that were saved")
         for m in members:
+            if not _restorable(m):
+                raise SecretsError(f"verification failed: restore would refuse the entry {m.name}")
             if m.isfile() and tar.extractfile(m).read() != (home / m.name).read_bytes():
                 raise SecretsError(f"verification failed: {m.name} differs from the original")
 
@@ -83,7 +116,7 @@ def create(home, paths, dests, passphrase, now=lambda: time.strftime("%Y%m%d-%H%
             raise SecretsError(f"target folder does not exist: {d}")
     if len(passphrase) < 12:
         raise SecretsError("passphrase must have at least 12 characters")
-    data, missing = _tar_bytes(home, paths)
+    data, missing, left_out = _tar_bytes(home, paths)
     tar_names = [m.name for m in tarfile.open(fileobj=io.BytesIO(data)).getmembers()]
     sealed = _gpg(["--symmetric", "--cipher-algo", "AES256", "--s2k-mode", "3", "--s2k-count", "65011712",
                    "--s2k-digest-algo", "SHA512", "--compress-algo", "none", "--output", "-"], data, passphrase)
@@ -98,7 +131,7 @@ def create(home, paths, dests, passphrase, now=lambda: time.strftime("%Y%m%d-%H%
     for other in out[1:]:
         if _sha(other) != _sha(out[0]):
             raise SecretsError(f"copy differs from the first archive: {other}")
-    out.missing = missing
+    out.missing, out.left_out = missing, left_out
     return out
 
 
@@ -107,22 +140,26 @@ def restore(archive, passphrase, home, force=False, now=lambda: time.strftime("%
     with tarfile.open(fileobj=io.BytesIO(_decrypt(archive, passphrase))) as tar:
         members = tar.getmembers()
         for m in members:
-            if not safe_member(m.name) or not (m.isfile() or m.isdir()):
+            if not _restorable(m):
                 raise SecretsError(f"unsafe entry in archive: {m.name}")
         clash = [m.name for m in members if m.isfile() and os.path.lexists(home / m.name)]
         if clash and not force:
             raise SecretsError("would overwrite existing files (use --force to keep .mb-bak copies): " + ", ".join(clash))
+        folders = []
         for m in members:
             target = home / m.name
             if m.isdir():
                 target.mkdir(parents=True, exist_ok=True)
-                target.chmod(m.mode & 0o700 or 0o700)
+                target.chmod(0o700)  # writable while its files go in; the saved mode is set afterwards
+                folders.append((target, m.mode & 0o700 or 0o700))
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             if os.path.lexists(target):
                 os.rename(target, f"{target}.mb-bak-{now()}")
             target.write_bytes(tar.extractfile(m).read())
             target.chmod(m.mode & 0o700)
+        for target, mode in reversed(folders):
+            target.chmod(mode)
         for top in {PurePosixPath(m.name).parts[0] for m in members}:
             if top in (".ssh", ".gnupg") and (home / top).is_dir():
                 (home / top).chmod(0o700)

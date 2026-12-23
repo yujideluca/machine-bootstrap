@@ -1,10 +1,14 @@
+import contextlib
+import io
 import os
 import shutil
+import socket
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from mb import secrets_backup as sb
+from mb import cli, secrets_backup as sb
 
 
 PW = "test-passphrase-123"
@@ -144,6 +148,95 @@ class SecretsTest(unittest.TestCase):
             self.assertIn("unsafe entry", str(cm.exception))
             self.assertEqual(list(new_home.iterdir()), [], "nothing may be written before every entry is checked")
             self.assertFalse((self.root / "escaped.txt").exists())
+
+    def _round_trip(self, paths=None):
+        out = sb.create(self.home, paths or self.paths, [self.dest], PW)
+        new_home = self.root / "newhome"
+        new_home.mkdir()
+        sb.restore(out[0], PW, new_home)
+        return out, new_home
+
+    # REQ MB-9
+    def test_links_are_left_out_and_named_and_the_archive_still_restores(self):
+        outside = self.root / "outside"
+        outside.write_text("not part of the backup\n")
+        (self.home / ".ssh/inner").symlink_to("id_ed25519")
+        (self.home / ".ssh/outer").symlink_to(outside)
+        (self.home / ".ssh/dangling").symlink_to("gone")
+        (self.home / "linked-folder").symlink_to(self.home / ".config")
+        out, new_home = self._round_trip([".ssh", ".config/gh", "linked-folder"])
+        self.assertEqual(sorted(out.left_out), [
+            (".ssh/dangling", "symbolic link"), (".ssh/inner", "symbolic link"),
+            (".ssh/outer", "symbolic link"), ("linked-folder", "symbolic link")])
+        self.assertEqual((new_home / ".ssh/id_ed25519").read_text(), "PRIVATE-KEY-BODY-123\n")
+        self.assertFalse(os.path.lexists(new_home / ".ssh/outer"))
+        self.assertFalse(os.path.lexists(new_home / "linked-folder"))
+
+    # REQ MB-9
+    def test_sockets_and_pipes_are_named_not_dropped_silently(self):
+        os.mkfifo(self.home / ".ssh/pipe")
+        with socket.socket(socket.AF_UNIX) as s:
+            old = os.getcwd()
+            os.chdir(self.home / ".ssh")  # a socket path has a short length limit
+            try:
+                s.bind("sock")
+            finally:
+                os.chdir(old)
+            out, _ = self._round_trip()
+        self.assertEqual(sorted(out.left_out), [(".ssh/pipe", "named pipe"), (".ssh/sock", "socket")])
+
+    # REQ MB-9
+    def test_hard_linked_files_are_saved_as_two_full_files(self):
+        os.link(self.home / ".ssh/id_ed25519", self.home / ".ssh/same-key")
+        out, new_home = self._round_trip()
+        self.assertEqual(out.left_out, [])
+        for name in ("id_ed25519", "same-key"):
+            self.assertEqual((new_home / ".ssh" / name).read_text(), "PRIVATE-KEY-BODY-123\n")
+
+    # REQ MB-10
+    def test_a_read_only_folder_restores_with_its_files_also_over_itself(self):
+        gh = self.home / ".config/gh"
+        gh.chmod(0o500)
+        self.addCleanup(gh.chmod, 0o700)
+        out, new_home = self._round_trip()
+        self.addCleanup((new_home / ".config/gh").chmod, 0o700)
+        self.assertEqual((new_home / ".config/gh").stat().st_mode & 0o777, 0o500)
+        sb.restore(out[0], PW, new_home, force=True)
+        self.assertEqual((new_home / ".config/gh").stat().st_mode & 0o777, 0o500)
+        self.assertIn("zzz-secret-token", (new_home / ".config/gh/hosts.yml").read_text())
+
+    # REQ MB-9
+    def test_a_path_that_restore_would_refuse_stops_the_backup_before_anything_is_written(self):
+        (self.root / "beside").write_text("x\n")
+        for bad in ("../beside", str(self.root / "beside"), "."):
+            with self.assertRaises(sb.SecretsError):
+                sb.create(self.home, [".ssh", bad], [self.dest], PW)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    # REQ MB-9
+    def test_the_command_does_not_say_verified_when_something_was_left_out(self):
+        cfg = self.root / "mb.toml"
+        cfg.write_text('[secrets]\npaths = [".ssh"]\n')
+        argv = ["--config", str(cfg), "secrets-backup", "--to", str(self.dest)]
+
+        def run():
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.dict(os.environ, HOME=str(self.home)), mock.patch("getpass.getpass", return_value=PW), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main(argv)
+            for f in self.dest.iterdir():
+                f.unlink()
+            return code, out.getvalue() + err.getvalue()
+
+        code, text = run()
+        self.assertEqual(code, 0, text)
+        self.assertIn("written and verified", text)
+        (self.home / ".ssh/link").symlink_to("id_ed25519")
+        code, text = run()
+        self.assertEqual(code, 1, text)
+        self.assertNotIn("written and verified", text)
+        self.assertIn("written, INCOMPLETE", text)
+        self.assertIn("NOT SAVED (symbolic link): .ssh/link", text)
 
     # REQ MB-9
     def test_checksum_helper_is_a_real_sha256(self):

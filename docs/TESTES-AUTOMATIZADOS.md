@@ -23,7 +23,7 @@ Marking used below: **observed** = a command was run and its output read; **infe
 | MB-6 root only where needed | root steps marked | test_plan, test_config | medium |
 | MB-7 backups before overwrite | differing file saved as `.mb-bak` first | test_plan | high |
 | MB-8 repositories | cloned when missing, left when present; capture lists repos with a remote and reports those without | test_plan, test_capture | medium |
-| MB-9 secrets backup | encrypted, no plaintext left, round trip, wrong passphrase, target must exist, passphrase length boundary 12/11, identical copies, checksum helper | test_secrets | high |
+| MB-9 secrets backup | encrypted, no plaintext left, round trip, wrong passphrase, target must exist, passphrase length boundary 12/11, identical copies, checksum helper; links, pipes, sockets named and left out; hard links saved in full; refused paths; command says INCOMPLETE and exits 1 | test_secrets | high |
 | MB-10 secrets restore | owner-only permissions, tightens an existing loose `.ssh`, refuses overwrite unless forced, unsafe names and links refused before anything is written, names returned | test_secrets | high |
 | MB-11 data backup | refuses non-mount and too little space (exact limit 1016 for 1005 bytes), never deletes, keeps the old version of an overwritten file, verify mode compares and repairs nothing, an rsync error is raised (real `rsync` on temp folders) | test_databackup | high |
 | MB-12 status | drift reports new, removed, changed; none right after capture; a new recent-file entry is not drift | test_capture | medium |
@@ -44,7 +44,7 @@ Marking used below: **observed** = a command was run and its output read; **infe
 ## Defects found
 
 1. **Privacy (certain, fixed, test first).** The public repository held lists of recently opened files (names of personal documents and pictures) in four settings files under `state/home/.config/` (`okularrc`, `gwenviewrc`, `spectaclerc`, `arkrc`). Evidence: `grep` of the committed files by key name; 21, 22, 4 and 2 lines. Impact: personal file names published. Fix: `capture` now strips those lists (MB-17); the four committed files were cleaned with the same function. Not fixed: the two earlier commits (4af8b1b, e939c01) still hold the lists (issue #7).
-2. **Backup that cannot be restored (certain, not fixed, issue #2, P1).** `secrets-backup` accepts a symbolic link inside a secrets folder and says "written and verified"; `secrets-restore` refuses the whole archive with "unsafe entry". Reproduction: temporary home with `.ssh/key` and `.ssh/link -> key`, `create`, then `restore` raises `SecretsError`. Not fixed because the choice (skip or report links in the backup, or restore safe links) is Giovanni's. Whether a real secrets path holds a link was not checked.
+2. **Backup that cannot be restored (certain, fixed 2026-12-23, test first, issue #2, ADR-0006).** `secrets-backup` accepted a symbolic link inside a secrets folder and said "written and verified"; `secrets-restore` refused the whole archive with "unsafe entry". The same held for hard-linked files and named pipes; a socket was dropped silently; a read-only folder made restore stop half way; a `..` path in `[secrets]` was accepted. The six tests for these failed before the fix. Whether a real secrets path holds a link was not checked.
 3. No other failing behaviour was found by the added tests; all new tests passed on the first run after the code fix, so they are regression and boundary guards, not defect finders.
 
 ## Limitations and residual risks
