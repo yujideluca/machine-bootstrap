@@ -1,9 +1,9 @@
 # ADR-0006: A secrets backup saves only files and folders, and names everything it leaves out
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-23
 - **Type (ISO/IEC/IEEE 14764):** corrective
-- **Decided by:** proposed by Claude Code (issue #2 named two fixes and left the choice to Giovanni; he has not reviewed this one)
+- **Decided by:** Giovanni (owner), 2026-12-23, choosing between the two fixes named in issue #2; design proposed by Claude Code
 
 ## Context
 

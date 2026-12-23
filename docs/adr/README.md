@@ -11,4 +11,4 @@ rewritten: a new decision supersedes it.
 | [0002](0002-python-stdlib-and-bash.md) | Write the tool in Python (standard library only) with a small Bash starter | accepted |
 | [0004](0004-allow-list-and-scanner.md) | Capture by allow-list, and refuse anything the secret scanner flags | accepted |
 | [0005](0005-secrets-passphrase-two-places.md) | Keys and logins in one passphrase-encrypted archive, stored in two places | accepted |
-| [0006](0006-backup-leaves-links-out.md) | A secrets backup saves only files and folders, and names everything it leaves out | proposed |
+| [0006](0006-backup-leaves-links-out.md) | A secrets backup saves only files and folders, and names everything it leaves out | accepted |
